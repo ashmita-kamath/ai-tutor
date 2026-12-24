@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Tutor</title>
+<style>
+  :root { --ink:#1d2733; --muted:#5d6b7a; --line:#d9e0e7; --bg:#f4f6f8; --brand:#0b6e6e; --err:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui, sans-serif; }
+  main { max-width:760px; height:100dvh; margin:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+  h1 { font-size:1.3rem; margin:0; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  #status { color:var(--muted); font-size:.9rem; }
+  #log { flex:1; overflow-y:auto; background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .msg { max-width:88%; width:fit-content; margin:0 0 12px; padding:10px 14px; border-radius:10px; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .user { margin-left:auto; background:var(--brand); color:#fff; }
+  .bot { background:var(--bg); }
+  .error, #status.error { color:var(--err); }
+  figure { margin:10px 0 0; }
+  img { display:block; max-width:100%; max-height:300px; border:1px solid var(--line); border-radius:8px; }
+  figcaption, .src { color:var(--muted); font-size:.85rem; margin-top:6px; }
+  form { display:flex; gap:8px; }
+  #q { flex:1; min-width:0; }
+  input, button { font:inherit; }
+  #q, button { padding:10px 14px; border:1px solid var(--line); border-radius:8px; }
+  button { background:var(--brand); color:#fff; border-color:var(--brand); cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Tutor</h1>
+  <div class="bar">
+    <input type="file" id="file" accept="application/pdf" aria-label="Chapter PDF">
+    <button id="upload">Upload</button>
+    <span id="status" role="status">Choose a chapter PDF to begin.</span>
+  </div>
+  <div id="log" aria-live="polite"></div>
+  <form id="form">
+    <input id="q" maxlength="500" placeholder="Upload a PDF first" aria-label="Your question" autocomplete="off" disabled>
+    <button id="send" disabled>Send</button>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let topic = null;
+
+// textContent (never innerHTML) is used for all text, so model output can't inject HTML or scripts.
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+}
+function addMessage(cls, text) {
+  const m = el('div', 'msg ' + cls, text);
+  $('log').append(m);
+  $('log').scrollTop = $('log').scrollHeight;
+  return m;
+}
+function setStatus(text, isError) {
+  $('status').textContent = text;
+  $('status').className = isError ? 'error' : '';
+}
+function setChat(on) {
+  $('q').disabled = $('send').disabled = !on;
+}
+async function api(url, options) {
+  let r;
+  try { r = await fetch(url, options); }
+  catch { throw new Error('Cannot reach the server. Is it running?'); }
+  const body = await r.json().catch(() => ({}));
+  if (r.ok) return body;
+  const d = body.detail;   // our errors are strings, FastAPI validation errors are a list
+  throw new Error(typeof d === 'string' ? d : d?.[0]?.msg || 'Something went wrong (' + r.status + ')');
+}
+
+$('upload').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return setStatus('Choose a PDF first.', true);
+  $('upload').disabled = true;
+  setChat(false);
+  setStatus('Reading the chapter. This can take a minute...');
+  const form = new FormData();
+  form.append('file', f);
+  try {
+    const j = await api('/upload', { method: 'POST', body: form });
+    if (j.topicId !== topic) $('log').replaceChildren();
+    topic = j.topicId;
+    setStatus(`Ready: ${j.pages} pages, ${j.chunks} chunks`);
+    $('q').placeholder = 'Ask about this chapter...';
+  } catch (e) {
+    setStatus(e.message, true);
+  }
+  $('upload').disabled = false;
+  setChat(!!topic);
+  if (topic) $('q').focus();
+};
+
+$('form').onsubmit = async ev => {
+  ev.preventDefault();
+  const question = $('q').value.trim();
+  if (!question || !topic) return;
+  $('q').value = '';
+  setChat(false);
+  addMessage('user', question);
+  const m = addMessage('bot', 'Thinking...');
+  try {
+    const j = await api('/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topicId: topic, question })
+    });
+    m.textContent = j.answer;
+    if (j.image) {
+      const fig = el('figure'), img = el('img');
+      img.onload = () => { $('log').scrollTop = $('log').scrollHeight; };
+      img.src = j.image.url;
+      img.alt = j.image.title;
+      fig.append(img, el('figcaption', '', j.image.title));
+      m.append(fig);
+    }
+    if (j.sources.length) {
+      const pages = [...new Set(j.sources.flatMap(s => s.pages))].sort((a, b) => a - b);
+      m.append(el('div', 'src', `Source: p. ${pages.join(', ')} (best match: ${j.sources[0].section})`));
+    }
+  } catch (e) {
+    m.textContent = e.message;
+    m.classList.add('error');
+  }
+  setChat(true);
+  $('q').focus();
+  $('log').scrollTop = $('log').scrollHeight;
+};
+</script>
+</body>
+</html>
