@@ -1,4 +1,5 @@
 # AI Tutor: answers from your chapter, with the right diagram
+**Demo video:** https://drive.google.com/file/d/1phSNQfXgG2LDxCaGd2nRVYFYDjtbSc4j/view?usp=sharing
 
 Upload a chapter PDF and ask questions. The tutor answers **only from that chapter**, shows its source pages, and adds one matching diagram when it is confident. If the answer is not in the chapter, it says so.
 
